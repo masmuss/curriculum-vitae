@@ -1,0 +1,25 @@
+amends "hk:/Config.pkl"
+
+// Local hooks for the LaTeX CV.
+// pre-commit: format staged .tex files (latexindent, same as `make format`).
+// pre-push:   compile the CV, the same check CI requires.
+hooks {
+  ["pre-commit"] {
+    fix = true
+    stage = true
+    steps {
+      ["latexindent"] {
+        glob = "**/*.tex"
+        fix = "latexindent -s -w {{files}}"
+      }
+    }
+  }
+  ["pre-push"] {
+    steps {
+      ["build"] {
+        glob = List("**/*.tex", "Makefile")
+        check = "latexmk -pdf -interaction=nonstopmode -halt-on-error main.tex"
+      }
+    }
+  }
+}
