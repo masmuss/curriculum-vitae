@@ -30,3 +30,6 @@ Thumbs.db
 
 ## Build output
 main.pdf
+
+## Formatter artifacts
+indent.log
