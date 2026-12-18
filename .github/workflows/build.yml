@@ -7,6 +7,7 @@ on:
       - "**/*.tex"
       - "Makefile"
       - ".github/workflows/build.yml"
+      - ".github/tex-packages.txt"
   pull_request:
   merge_group:
   workflow_dispatch:
@@ -24,16 +25,44 @@ env:
 jobs:
   build:
     runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    timeout-minutes: 2
     steps:
+      - name: Start timer
+        run: echo "CI_START=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 1
+          filter: blob:none
 
-      - uses: xu-cheng/texlive-action@v2
+      # TinyTeX (pinned release) restored from cache. This replaces
+      # texlive-full (2.47 GB image + ~10s container start) with a ~10s cache
+      # restore and a direct pdflatex run. The cache key changes only when the
+      # package manifest changes; PRs restore main's cache via restore-keys.
+      - name: Cache TeX Live
+        id: texcache
+        uses: actions/cache@v5
         with:
-          scheme: full
-          run: latexmk -pdf main.tex
+          path: ~/.TinyTeX
+          key: tinytex-${{ runner.os }}-${{ hashFiles('.github/tex-packages.txt', '.github/workflows/build.yml') }}
+          restore-keys: |
+            tinytex-${{ runner.os }}-
+
+      - name: Install TeX Live
+        if: steps.texcache.outputs.cache-hit != 'true'
+        env:
+          TINYTEX_VERSION: "2026.12.04"
+        run: |
+          if [ ! -x "$HOME/.TinyTeX/bin/x86_64-linux/tlmgr" ]; then
+            curl -sL https://yihui.org/tinytex/install-bin-unix.sh | sh
+          fi
+          "$HOME/.TinyTeX/bin/x86_64-linux/tlmgr" install $(cat .github/tex-packages.txt)
+
+      - name: Add TeX to PATH
+        run: echo "$HOME/.TinyTeX/bin/x86_64-linux" >> "$GITHUB_PATH"
+
+      - name: Build PDF
+        run: latexmk -pdf -interaction=nonstopmode -halt-on-error main.tex
 
       - name: Rename PDF
         run: mv main.pdf "$PDF_FILE_NAME"
@@ -43,6 +72,18 @@ jobs:
           name: cv.pdf
           path: ${{ env.PDF_FILE_NAME }}
           retention-days: 1
+
+      - name: Enforce build budget
+        run: |
+          elapsed=$(( $(date +%s) - CI_START ))
+          budget=35
+          # a cold cache run is the one-time seed; steady state is held to 35s
+          if [ "${{ steps.texcache.outputs.cache-hit }}" != "true" ]; then budget=120; fi
+          echo "build job: ${elapsed}s (budget: ${budget}s, cache-hit: ${{ steps.texcache.outputs.cache-hit }})"
+          if [ "$elapsed" -gt "$budget" ]; then
+            echo "::error::build job exceeded its ${budget}s budget (${elapsed}s)"
+            exit 1
+          fi
 
   release:
     needs: build
